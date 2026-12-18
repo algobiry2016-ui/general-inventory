@@ -800,6 +800,14 @@ function rcOpen(r){
   if(m&&(m.mode==='split'||(!m.mode&&ids.length>1))&&ids.length>=1){F.rmode='split';F.rparts=ids.map(id=>({itemId:id,qty:''}));}
   else{F.rmode='same';F.rparts=[];}
 }
+/* الفاتورة بالحبة والمخزون بالحبة: ما فيه تحويل، المعامل 1 دائمًا والخانة تختفي */
+const isPiece=u=>normName(u||'حبة')===normName('حبة');
+function rcNoConv(r){
+  if(!isPiece(r.unit))return false;
+  if(F.rmode==='split')return (F.rparts||[]).every(p=>{const i=it(p.itemId);return !i||isPiece(i.unit)});
+  const si=rcSameItem(r);return !si||isPiece(si.unit);
+}
+const rcFactor=r=>rcNoConv(r)?1:n(F.rf);
 const RC_KEYS=['rid','rq','rf','rnote','rsq','rparts','rmode'];
 
 function vRcv(){
@@ -862,7 +870,7 @@ function rcRow(r){
 function rcForm(r){
   const parts=F.rparts||[];
   const many=parts.length>1;
-  const rq=n(F.rq), rf=n(F.rf)||0, tot=R3(rq*rf);
+  const rq=n(F.rq), rf=rcFactor(r)||0, tot=R3(rq*rf);
   const sum=R3(parts.reduce((s,p)=>s+n(p.qty),0));
   const chosen=new Set(parts.map(p=>p.itemId));
   const q=(F.rsq||'').trim();
@@ -871,13 +879,13 @@ function rcForm(r){
   const exact=q&&rcBranchItems(r).some(i=>sameName(i.name,q));
   const split=F.rmode==='split';
   const sameIt=rcSameItem(r);
-  const newUnit=n(F.rf)===1?(r.unit||'حبة'):'حبة';
+  const newUnit=rf===1?(r.unit||'حبة'):'حبة';
   const firstUnit=split?(parts.length&&it(parts[0].itemId)?it(parts[0].itemId).unit:''):(sameIt?sameIt.unit:newUnit);
   const diffQty=Math.abs(rq-n(r.qty))>1e-9;
   return `<div class="rc-b">
     <div class="grid g2">
       <label class="f"><span>الكمية المستلمة فعليًا (${esc(r.unit)})</span><input id="rc-q" data-rc="rq" type="number" step="any" min="0" value="${esc(F.rq)}"></label>
-      ${r.transfer?'':`<label class="f"><span>كل 1 ${esc(r.unit)} = كم ${esc(firstUnit||'حبة')} بالمخزون؟</span><input id="rc-f" data-rc="rf" type="number" step="any" min="0" value="${esc(F.rf)}"></label>`}
+      ${r.transfer||rcNoConv(r)?'':`<label class="f"><span>كل 1 ${esc(r.unit)} = كم ${esc(firstUnit||'حبة')} بالمخزون؟</span><input id="rc-f" data-rc="rf" type="number" step="any" min="0" value="${esc(F.rf)}"></label>`}
       <label class="f" style="grid-column:1/-1"><span>ملاحظة${diffQty?` <b style="color:var(--red)">(مطلوبة — المستلم يختلف عن ${r.transfer?'المرسل، والناقص ينسجّل فقد بالنقل':'الفاتورة'})</b>`:''}</span><input id="rc-n" data-rc="rnote" placeholder="مثال: وصل ناقص كرتون" value="${esc(F.rnote||'')}"></label>
     </div>
     ${!split?`<div class="rc-sec">
@@ -912,7 +920,7 @@ async function rcConfirm(){
   const r=rcById(F.rid);
   if(r&&!canConfirm(r))return toast('تأكيد الاستلام من صلاحية مسؤول المخزون (يوسف، وأحمد للرياض) والإدارة.','bad');
   if(!r||r.status!=='pending')return toast('هذا التوريد ما عاد معلّق — يمكن أحد أكّده.','bad');
-  const rq=n(F.rq), rf=n(F.rf), parts=(F.rparts||[]).slice(), note=(F.rnote||'').trim();
+  const rq=n(F.rq), rf=rcFactor(r), parts=(F.rparts||[]).slice(), note=(F.rnote||'').trim();
   if(rq<=0)return toast('الكمية المستلمة لازم أكبر من صفر — لو ما وصل شي استخدم «رفض».','bad');
   if(r.transfer)return trfConfirm(r,rq,note);
   if(rf<=0)return toast('أدخل معامل تحويل الوحدة (1 لو نفس الوحدة).','bad');
@@ -1034,7 +1042,7 @@ function rcNewItem(){
   const nm=(F.rsq||'').trim();if(!nm)return;
   const br=r.branch||DEFAULT_BRANCH;
   if(DB.items.some(i=>sameName(i.name,nm)&&(i.branch||DEFAULT_BRANCH)===br&&!i.archived))return toast('هذا الصنف موجود — اختره من النتائج.','bad');
-  const unit=n(F.rf)===1?(r.unit||'حبة'):'حبة';
+  const unit=rcFactor(r)===1?(r.unit||'حبة'):'حبة';
   const newItem={id:uid(),name:nm,category:autoCategory(nm),unit,opening:0,min:0,branch:br};
   DB.items.push(newItem);saveItem(newItem);
   F.rparts=(F.rparts||[]).concat([{itemId:newItem.id,qty:''}]);F.rsq='';
